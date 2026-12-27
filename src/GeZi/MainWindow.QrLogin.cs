@@ -94,6 +94,24 @@ namespace GeZi
                             + "再把链接粘进来。",
                             "这是夸克口令", MessageBoxButton.OK, MessageBoxImage.Information);
                     }
+                    else if (ShareLinkResolver.IsHttpUrl(text))
+                    {
+                        // fork 移植（2026-11-20）：给一个「查找」入口 —— 有些分享把真实
+                        // 链接放在跳转页或页面代码里（短链、二维码套二维码），
+                        // 联网跟跳几跳常常能还原出真正的网盘分享链接。
+                        // 要不要联网由用户点，程序不默认发请求。
+                        var r = AppDialog.ShowTwoButton(this,
+                            "二维码识别成功，但内容看起来不是分享链接：\n\n" + text + "\n\n" +
+                            "有些分享会把真实链接放在跳转页或页面代码里，要尝试查找吗？",
+                            "识别结果",
+                            "查找", "确定",
+                            MessageBoxImage.Information,
+                            // 默认落在「确定」上：回车不该顺手就发出联网请求
+                            MessageBoxResult.Cancel);
+
+                        if (r == MessageBoxResult.OK)
+                            TryResolveScannedLink(text);
+                    }
                     else
                     {
                         AppDialog.Show(this,
@@ -114,6 +132,64 @@ namespace GeZi
             catch (Exception ex)
             {
                 LogDetail("处理识别结果失败: " + ex.Message);
+            }
+        }
+
+        /// <summary>点了「查找」：联网找真实分享链接，先确认一次（可勾「此后不再提示」）。（fork 移植）</summary>
+        private async void TryResolveScannedLink(string url)
+        {
+            try
+            {
+                bool go;
+                if (_settings.OnQrNonQuarkLink == QrResolveMode.Always)
+                {
+                    go = true;
+                }
+                else if (_settings.OnQrNonQuarkLink == QrResolveMode.Never)
+                {
+                    go = false;
+                }
+                else
+                {
+                    bool dontAsk;
+                    var r = AppDialog.ShowWithDontAsk(this,
+                        "该行为需要联网尝试，确认吗？",
+                        "还原分享链接",
+                        "确认", "取消",
+                        MessageBoxImage.Question,
+                        out dontAsk);
+                    go = (r == MessageBoxResult.OK);
+
+                    if (dontAsk)
+                    {
+                        _settings.OnQrNonQuarkLink = go ? QrResolveMode.Always : QrResolveMode.Never;
+                        SettingsStore.Save(_settings);
+                        LogDetail("已记住查找的选择：" + (go ? "以后直接查找" : "以后不再查找"));
+                    }
+                }
+
+                if (!go) return;
+
+                LogDetail("正在查找分享链接…");
+                var rr = await ShareLinkResolver.ResolveAsync(url).ConfigureAwait(true);
+                if (rr == null || !rr.Ok || string.IsNullOrEmpty(rr.Url))
+                {
+                    string why = rr == null ? "无结果" : (rr.Error ?? "未知");
+                    LogDetail("没能找到分享链接：" + why);
+                    AppDialog.Show(this,
+                        "没能从这条链接里找到网盘分享链接：\n\n" + why,
+                        "还原结果", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+
+                LogDetail("找到分享链接（" + rr.How + "）：" + rr.Url);
+                _downloadPage.LinkBox.Text = rr.Url;
+                _downloadPage.LinkBox.CaretIndex = rr.Url.Length;
+                OnParseClick(null, null);   // 自动解析，用户零操作进到文件列表
+            }
+            catch (Exception ex)
+            {
+                LogDetail("还原失败: " + ex.Message);
             }
         }
 

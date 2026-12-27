@@ -265,6 +265,14 @@ namespace GeZi
 
         /// <summary>2026-12-22：用户勾过「此后不再提示」的网盘（PanKind 枚举名）。</summary>
         public List<string> ThreadRiskWarnSkipped { get; set; } = new List<string>();
+
+        /// <summary>
+        /// 二维码扫出普通 http 链接时，点「查找」是否要先弹联网确认（fork 移植）。
+        /// 只由「此后不再提示」写入，设置页不给入口。
+        /// ⚠️ 默认必须是 0 = Ask：XmlSerializer 反序列化不执行字段初始化器，
+        /// 老配置缺这个节点时保持 default = 0，正好是「每次问」。
+        /// </summary>
+        public QrResolveMode OnQrNonQuarkLink { get; set; } = QrResolveMode.Ask;
     }
 
     /// <summary>主窗口「关闭」按钮的行为。</summary>
@@ -276,6 +284,17 @@ namespace GeZi
         MinimizeToTray = 1,
         /// <summary>直接退出程序。</summary>
         Exit = 2,
+    }
+
+    /// <summary>二维码扫出普通链接时，点「查找」是否先弹联网确认（fork 移植）。</summary>
+    public enum QrResolveMode
+    {
+        /// <summary>每次都问一次（默认）。</summary>
+        Ask = 0,
+        /// <summary>不再问，直接查找。</summary>
+        Always = 1,
+        /// <summary>不再问，也不查找。</summary>
+        Never = 2,
     }
 
     public static class SettingsStore
