@@ -1,4 +1,4 @@
-// GeZi —— 夸克网盘下载器 (Quark netdisk downloader)
+// GeZi —— 多网盘下载器 (Multi-cloud downloader)
 // Copyright (C) 2026  Yi Yuan
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU General Public License as published by
@@ -21,7 +21,15 @@ using System.Threading.Tasks;
 
 namespace GeZi.Core.Support
 {
-    /// <summary>从任意 URL（多来自二维码）还原出夸克分享链接。</summary>
+    /// <summary>
+    /// 从任意 URL（多来自二维码）还原出真实网盘分享链接。
+    /// <para>
+    /// 本类**不认识任何一家网盘**：只负责「用 UA 池跟跳 + 从重定向 / 页面正文里
+    /// 抠出候选 http(s) 链接」，是不是可支持的分享链接由调用方通过
+    /// <c>isTarget</c> 判定（上层传 <c>PanUrlParser.Parse(u) != null</c>）。
+    /// 这样上游新增网盘时，这里一行都不用改，天然适配所有网盘。
+    /// </para>
+    /// </summary>
     public static class ShareLinkResolver
     {
         /// <summary>手机优先——二维码本来给手机扫。桌面兜底：有些站只把链接藏在页面里。</summary>
@@ -54,9 +62,9 @@ namespace GeZi.Core.Support
         private const int TotalBudgetMs = 25000;
         private const int MaxBodyChars = 2 * 1024 * 1024;
 
-        /// <summary>scheme 可选，可带 <c>?pwd=…</c>。</summary>
-        private static readonly Regex QuarkShare = new Regex(
-            @"(?:https?:)?//pan\.quark\.cn/s/([A-Za-z0-9_-]+)([^\s""'<>\\]*)",
+        /// <summary>通用候选链接：http(s) 或协议相对 //host/...（不限任何网盘域名）。</summary>
+        private static readonly Regex AnyUrl = new Regex(
+            @"(?:https?:)?//[^\s""'<>\\]+",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         private static readonly Regex MetaRefresh = new Regex(
@@ -76,10 +84,10 @@ namespace GeZi.Core.Support
         /// <summary>还原结果。</summary>
         public sealed class Result
         {
-            /// <summary>是否拿到夸克分享链接。</summary>
+            /// <summary>是否拿到可识别的网盘分享链接。</summary>
             public bool Ok;
 
-            /// <summary>拿到的分享链接（可带 <c>?pwd=</c>）。</summary>
+            /// <summary>拿到的分享链接（可带提取码参数）。</summary>
             public string Url;
 
             /// <summary>命中方式：重定向 / 页面提取 / 本身就是。</summary>
@@ -111,22 +119,20 @@ namespace GeZi.Core.Support
                    && (u.Scheme == Uri.UriSchemeHttp || u.Scheme == Uri.UriSchemeHttps);
         }
 
-        /// <summary>是否已经是夸克分享链接。</summary>
-        public static bool IsQuarkShare(string s)
-        {
-            if (string.IsNullOrEmpty(s)) return false;
-            return QuarkShare.IsMatch(s);
-        }
-
-        /// <summary>还原出夸克分享链接。已经是夸克链接则直接返回，不发请求。</summary>
-        public static async Task<Result> ResolveAsync(string url)
+        /// <summary>
+        /// 还原出真实网盘分享链接。已经是目标链接则直接返回，不发请求。
+        /// <param name="isTarget">判定候选 URL 是否为可支持的分享链接；传 null 则接受任意 http(s) 链接。</param>
+        /// </summary>
+        public static async Task<Result> ResolveAsync(
+            string url, Func<string, bool> isTarget = null)
         {
             if (!IsHttpUrl(url))
                 return new Result { Error = "不是 http/https 链接" };
 
+            Func<string, bool> target = isTarget ?? IsHttpUrl;
             string start = url.Trim();
 
-            if (IsQuarkShare(start))
+            if (target(start))
                 return new Result { Ok = true, Url = start, How = "本身就是" };
 
             var sw = Stopwatch.StartNew();
@@ -141,7 +147,7 @@ namespace GeZi.Core.Support
                     break;
                 }
 
-                var r = await TryWithUaAsync(start, ua.Key, ua.Value, notes).ConfigureAwait(false);
+                var r = await TryWithUaAsync(start, ua.Key, ua.Value, target, notes).ConfigureAwait(false);
                 if (r.Ok) return r;
 
                 if (!string.IsNullOrEmpty(r.Error))
@@ -152,14 +158,15 @@ namespace GeZi.Core.Support
         }
 
         /// <summary>同步包装（内部全部 ConfigureAwait(false)，不会死锁）。</summary>
-        public static Result Resolve(string url)
+        public static Result Resolve(string url, Func<string, bool> isTarget = null)
         {
-            return ResolveAsync(url).GetAwaiter().GetResult();
+            return ResolveAsync(url, isTarget).GetAwaiter().GetResult();
         }
 
-        /// <summary>单个 UA 跑完整条链：跟跳转，每跳都试着从页面正文里抠链接。</summary>
+        /// <summary>单个 UA 跑完整条链：跟跳转，每跳都试着从跳转地址 / 页面正文里抠目标链接。</summary>
         private static async Task<Result> TryWithUaAsync(
-            string startUrl, string uaLabel, string ua, List<string> notes)
+            string startUrl, string uaLabel, string ua,
+            Func<string, bool> isTarget, List<string> notes)
         {
             Uri cur;
             if (!Uri.TryCreate(startUrl, UriKind.Absolute, out cur))
@@ -172,7 +179,7 @@ namespace GeZi.Core.Support
             {
                 using (var handler = new HttpClientHandler())
                 {
-                    // 手动跟跳：拿到夸克链接就收工，也免得被带到无关落地页
+                    // 手动跟跳：拿到目标链接就收工，也免得被带到无关落地页
                     handler.AllowAutoRedirect = false;
                     handler.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
                     NetworkOptions.ApplyTo(handler);
@@ -190,7 +197,7 @@ namespace GeZi.Core.Support
                         {
                             string curStr = cur.ToString();
 
-                            var direct = ExtractQuark(curStr);
+                            var direct = ExtractTarget(curStr, isTarget);
                             if (direct != null)
                                 return new Result { Ok = true, Url = direct, How = "重定向", UaLabel = uaLabel, Hops = hops };
 
@@ -207,14 +214,14 @@ namespace GeZi.Core.Support
                                     if (!string.IsNullOrWhiteSpace(loc))
                                     {
                                         loc = loc.Trim();
-                                        var hit = ExtractQuark(loc);
+                                        var hit = ExtractTarget(loc, isTarget);
                                         if (hit == null)
                                         {
                                             Uri absLoc;
                                             if (Uri.TryCreate(loc, UriKind.Absolute, out absLoc)
                                                 || Uri.TryCreate(cur, loc, out absLoc))
                                             {
-                                                hit = ExtractQuark(absLoc.ToString());
+                                                hit = ExtractTarget(absLoc.ToString(), isTarget);
                                                 if (hit != null) loc = absLoc.ToString();
                                             }
                                         }
@@ -253,7 +260,7 @@ namespace GeZi.Core.Support
                                             .Replace("&#x2F;", "/")
                                             .Replace("&#47;", "/");
 
-                                        var hit = ExtractQuark(unescaped);
+                                        var hit = ExtractTarget(unescaped, isTarget);
                                         if (hit != null)
                                             return new Result { Ok = true, Url = hit, How = "页面提取", UaLabel = uaLabel, Hops = hops };
 
@@ -309,19 +316,20 @@ namespace GeZi.Core.Support
             }
         }
 
-        /// <summary>从文本里取第一条夸克分享链接；没有返回 null。</summary>
-        private static string ExtractQuark(string text)
+        /// <summary>从文本里取第一条被上层判定为目标的 http(s) 链接；没有返回 null。</summary>
+        private static string ExtractTarget(string text, Func<string, bool> isTarget)
         {
             if (string.IsNullOrEmpty(text)) return null;
 
-            var m = QuarkShare.Match(text);
-            if (!m.Success) return null;
-
-            string url = m.Value;
-            if (url.StartsWith("//", StringComparison.Ordinal))
-                url = "https:" + url;
-
-            return url;
+            foreach (Match m in AnyUrl.Matches(text))
+            {
+                string url = m.Value.TrimEnd(')', ',', '.', ';', ':', '!', '?', '"', '\'');
+                if (url.StartsWith("//", StringComparison.Ordinal))
+                    url = "https:" + url;
+                if (isTarget(url))
+                    return url;
+            }
+            return null;
         }
 
         /// <summary>失败时尽量说清原因，别只丢一句"没找到"。</summary>
@@ -343,9 +351,9 @@ namespace GeZi.Core.Support
             }
 
             if (notes != null && notes.Count > 0)
-                return "没找到夸克分享链接（" + string.Join("；", notes.ToArray()) + "）";
+                return "没找到网盘分享链接（" + string.Join("；", notes.ToArray()) + "）";
 
-            return "没找到夸克分享链接（页面里既没有链接也没有跳转）";
+            return "没找到网盘分享链接（页面里既没有链接也没有跳转）";
         }
     }
 }

@@ -77,9 +77,10 @@ namespace GeZi
                 _downloadPage.LinkBox.Text = text;
                 _downloadPage.LinkBox.CaretIndex = text.Length;
 
-                // 找分享链接并提码。
+                // 找分享链接并提码：八家网盘任一认得出就直接解析，不弹「查找」。
                 var info = ShareUrlParser.Parse(text);
-                bool looksLikeLink = !string.IsNullOrEmpty(info.PwdId);
+                bool looksLikeLink = !string.IsNullOrEmpty(info.PwdId)
+                    || PanUrlParser.Parse(text) != null;
 
                 if (!looksLikeLink)
                 {
@@ -171,7 +172,10 @@ namespace GeZi
                 if (!go) return;
 
                 LogDetail("正在查找分享链接…");
-                var rr = await ShareLinkResolver.ResolveAsync(url).ConfigureAwait(true);
+                // 判定「是不是支持的分享链接」交给上游 PanUrlParser（八家网盘），
+                // ShareLinkResolver 只管跟跳和抠链接，不做任何一家专属适配。
+                var rr = await ShareLinkResolver.ResolveAsync(
+                    url, u => PanUrlParser.Parse(u) != null).ConfigureAwait(true);
                 if (rr == null || !rr.Ok || string.IsNullOrEmpty(rr.Url))
                 {
                     string why = rr == null ? "无结果" : (rr.Error ?? "未知");
