@@ -554,7 +554,7 @@ namespace GeZi
         /// <summary>侧栏品牌区那个「?」按钮：打开「关于」窗口（软件介绍 + 赞赏码）。</summary>
         // 旧的 AboutWindow 弹窗已废弃，但它里面的「赞赏码 / 检查更新 / 链接」功能必须保留。
 
-        private const string AboutRepoUrl = "https://github.com/huaotem-bot/GeZi-downloader";
+        private const string AboutRepoUrl = "https://github.com/PaperKito/gezi-quark-downloader";
         private const string AboutBiliUrl = "https://b23.tv/gIoEfQM";
 
         /// <summary>把版本号填进关于页（页面加载时调用一次）。</summary>

@@ -24,8 +24,8 @@ namespace GeZi
         /// <summary>作者 B 站主页（沿用 Flet 版那个短链）。</summary>
         private const string BiliUrl = "https://b23.tv/gIoEfQM";
 
-        /// <summary>项目开源地址（GitHub）。</summary>
-        private const string RepoUrl = "https://github.com/huaotem-bot/GeZi-downloader";
+        /// <summary>项目开源地址（GitHub，本 fork）。</summary>
+        private const string RepoUrl = "https://github.com/PaperKito/gezi-quark-downloader";
 
         /// <summary>功能特性（面向普通用户，一条一句话）。</summary>
         /// <remarks>
